@@ -150,6 +150,19 @@ def test_review_runner_keeps_agent_on_host_and_tests_in_docker(monkeypatch):
     assert [c[0] for c in calls] == ["host", "docker", "docker"]
 
 
+def test_review_runner_passes_test_network_to_docker():
+    # executor.py sets runner.test_network for repos in sandbox.repo_test_network
+    r = ReviewRunner(P.load_policy())
+    assert hasattr(r, "test_network") and r.test_network is None
+    r.test_network = "bridge"
+    assert r.docker.test_network == "bridge"
+    cmd = r.docker.command(["npm", "test"], Path("."), "test", None)
+    assert cmd[cmd.index("--network") + 1] == "bridge"
+    r.test_network = None
+    cmd = r.docker.command(["npm", "test"], Path("."), "test", None)
+    assert cmd[cmd.index("--network") + 1] == r.docker.policy.sandbox.network
+
+
 def test_unsandboxed_override_is_loud(config_copy):
     import yaml
 

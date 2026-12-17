@@ -230,6 +230,16 @@ class ReviewRunner:
         self.docker = DockerRunner(policy)
         self.host = LocalRunner()
 
+    # The executor sets test_network per task (sandbox.repo_test_network); without this
+    # pass-through the attribute check failed and review mode always tested offline.
+    @property
+    def test_network(self) -> str | None:
+        return self.docker.test_network
+
+    @test_network.setter
+    def test_network(self, value: str | None) -> None:
+        self.docker.test_network = value
+
     def run(self, argv, cwd, purpose, timeout, env=None, stdin=None) -> RunResult:
         runner = self.host if purpose == "agent" else self.docker
         return runner.run(argv, cwd, purpose, timeout, env=env, stdin=stdin)

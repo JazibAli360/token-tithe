@@ -115,6 +115,31 @@ class FlakyTransport:
         return r
 
 
+def test_renamed_repo_redirect_is_followed_for_reads():
+    # GitHub answers a renamed repo with 301 + {"url": ...}; that body has no
+    # "private" key, which R17 used to misread as a private repo.
+    moved = Response(301, {"message": "Moved Permanently",
+                           "url": "https://api.github.com/repositories/42"})  # fmt: skip
+    t = FlakyTransport([moved, Response(200, {"full_name": "o/new", "private": False})])
+    api = GitHubAPI(t, sleep=lambda s: None)
+    assert api.get_repo("o/old")["full_name"] == "o/new"
+    assert t.calls == 2
+    api.ensure_public("o/old")  # cached as public, no third call
+    assert t.calls == 2
+
+
+def test_redirect_not_followed_for_writes_or_loops():
+    moved = Response(307, {"url": "https://api.github.com/repos/o/new/issues"})
+    public = Response(200, {"full_name": "o/old", "private": False})  # R17 check first
+    api = GitHubAPI(FlakyTransport([public, moved]), live=True, sleep=lambda s: None)
+    with pytest.raises(GitHubError, match="redirect not followed"):
+        api.create_comment("o/old", 1, "hi")
+    loop = Response(301, {"url": "https://api.github.com/repos/o/r"})
+    api = GitHubAPI(FlakyTransport([loop] * 5), sleep=lambda s: None)
+    with pytest.raises(GitHubError, match="redirect not followed"):
+        api.get_repo("o/r")
+
+
 def test_backoff_retries_then_succeeds():
     sleeps = []
     t = FlakyTransport([

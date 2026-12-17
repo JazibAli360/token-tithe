@@ -60,6 +60,11 @@ class WriteNotAllowed(GitHubError):
     """R5: mutations require --live."""
 
 
+API_ROOT = "https://api.github.com"
+REDIRECTS = (301, 302, 307, 308)
+MAX_REDIRECTS = 3
+
+
 @dataclass
 class Response:
     status: int
@@ -141,7 +146,10 @@ class GitHubAPI:
 
     # ----------------------------------------------------------------- plumbing
 
-    def _call(self, method: str, path: str, params: dict | None = None, json: dict | None = None):
+    def _call(
+        self, method: str, path: str, params: dict | None = None, json: dict | None = None,
+        _hops: int = 0,
+    ):  # fmt: skip
         for attempt in range(self.max_retries + 1):
             try:
                 r = self.transport.request(method, path, params=params, json=json)
@@ -151,6 +159,15 @@ class GitHubAPI:
                     raise
                 self._sleep(float(min(2**attempt, MAX_RATE_LIMIT_SLEEP)))
                 continue
+            if r.status in REDIRECTS:
+                # a renamed or transferred repo answers 301 with {"message": "Moved
+                # Permanently", "url": ...}; that body is not the repo (and has no
+                # "private" key, so R17 would misread it). Follow reads only.
+                target = r.data.get("url", "") if isinstance(r.data, dict) else ""
+                if method == "GET" and target.startswith(API_ROOT) and _hops < MAX_REDIRECTS:
+                    return self._call(method, target[len(API_ROOT) :], params, json, _hops + 1)
+                raise GitHubError(f"{method} {path}: HTTP {r.status} redirect not followed",
+                                  r.status)  # fmt: skip
             if r.status < 400:
                 return r.data
             wait = self._retry_after(r, attempt)
